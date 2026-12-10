@@ -123,11 +123,17 @@ function buildMail(posts, isFirstRun) {
 </body></html>`
 }
 
-async function main() {
+const CHECK_INTERVAL_MS = 15_000
+const MAX_CHECKS = 4
+
+const sleep = ms => new Promise(r => setTimeout(r, ms))
+
+/** 抓一次并比对；发出邮件就返回 true */
+async function runCheck(round) {
   const posts = await fetchPosts()
   if (!posts.length) {
-    console.log('接口返回 0 条动态，跳过')
-    return
+    console.log(`[${round}] 接口返回 0 条`)
+    return false
   }
 
   const state = readState()
@@ -144,24 +150,42 @@ async function main() {
       .slice(0, 10)
   }
 
-  console.log(`共 ${posts.length} 条，新动态 ${fresh.length} 条${isFirstRun ? '（首次运行）' : ''}`)
-
-  if (!fresh.length && !force) {
-    console.log('没有新动态，不发邮件')
-    return
-  }
-
-  const toSend = force && !fresh.length ? posts.filter(p => !p.info.top).slice(0, 1) : fresh
+  const toSend = fresh.length ? fresh : force ? posts.filter(p => !p.info.top).slice(0, 1) : []
   if (!toSend.length) {
-    console.log('没有可发送的内容')
-    return
+    console.log(`[${round}] 无新动态`)
+    return false
   }
 
   fs.writeFileSync('mail.html', buildMail(toSend, isFirstRun), 'utf8')
   fs.writeFileSync('mail_subject.txt', `【同花顺】${NICKNAME} ${isFirstRun ? '已开始监控' : `发了 ${toSend.length} 条新动态`}`, 'utf8')
-
   writeState(posts)
-  console.log('已生成 mail.html / mail_subject.txt，状态已更新')
+  console.log(`[${round}] 新动态 ${toSend.length} 条，已生成邮件`)
+  return true
+}
+
+/**
+ * 一次运行内轮询多次。
+ * cron 每分钟触发一次，每次运行里每 15 秒抓一次 —— 合起来等效每 15 秒看一次。
+ * 抓到新动态立刻发信退出，不用傻等。
+ */
+async function main() {
+  const started = Date.now()
+  const rounds = force ? 1 : MAX_CHECKS // 强制测试只发一封，别刷屏
+
+  for (let i = 0; i < rounds; i++) {
+    if (i > 0) await sleep(CHECK_INTERVAL_MS)
+    // 别拖过一分钟，否则会和下一次触发撞上
+    if (Date.now() - started > 50_000) {
+      console.log('到达时间上限，提前结束')
+      break
+    }
+    try {
+      if (await runCheck(i + 1)) return
+    } catch (e) {
+      console.error(`[${i + 1}] 出错:`, e.message)
+    }
+  }
+  console.log('本轮结束，没有新动态')
 }
 
 main().catch(e => {

@@ -1,11 +1,12 @@
 name: 同花顺动态监控
 
 on:
-  # 北京时间 07:00-23:59 每 5 分钟（UTC = 北京-8，所以是前一天 23 点到当天 15 点）
-  # GitHub 的 schedule 本身常有几分钟延迟，这个精度够用
+  # 【兜底】北京时间 07:00-23:59 每 5 分钟。GitHub 自带定时不准，只当备份用。
+  # 主力触发是 cron-job.org 每分钟调一次 workflow_dispatch，见文末说明。
   schedule:
     - cron: '*/5 23,0-15 * * *'
-  # 手动触发：force 填任意值 = 不管有没有新动态都发一封，用来验证通路
+  # 外部触发（cron-job.org）和手动测试都走这里
+  # force 填任意值 = 不管有没有新动态都发一封，用来验证通路
   workflow_dispatch:
     inputs:
       force:
