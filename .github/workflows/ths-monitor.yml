@@ -1,0 +1,61 @@
+name: 同花顺动态监控
+
+on:
+  # 北京时间 07:00-23:59 每 5 分钟（UTC = 北京-8，所以是前一天 23 点到当天 15 点）
+  # GitHub 的 schedule 本身常有几分钟延迟，这个精度够用
+  schedule:
+    - cron: '*/5 23,0-15 * * *'
+  # 手动触发：force 填任意值 = 不管有没有新动态都发一封，用来验证通路
+  workflow_dispatch:
+    inputs:
+      force:
+        description: '强制发一封测试邮件（填 1）'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+# 同一时间只跑一个，避免两次抓取同时改状态文件
+concurrency:
+  group: ths-monitor
+  cancel-in-progress: false
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: 抓取动态
+        env:
+          FORCE: ${{ github.event.inputs.force }}
+        run: node scripts/ths-monitor.mjs
+
+      - name: 发送邮件
+        if: hashFiles('mail.html') != ''
+        env:
+          SMTP_HOST: 'smtp.gmail.com'
+          SMTP_PORT: '465'
+          SMTP_USER: 'qq3267254907@gmail.com'
+          SMTP_CODE: ${{ secrets.SMTP_CODE }}
+          SMTP_TO: '3267254907@qq.com'
+        run: python3 scripts/sendmail.py
+
+      # 只有真的发了邮件（.ths-last 变了）才提交，平时这个仓库不会被它刷屏
+      - name: 保存状态
+        run: |
+          if [ -z "$(git status --porcelain .ths-last)" ]; then
+            echo "状态未变化，跳过"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add .ths-last
+          git commit -m "ths: 记录已推送的动态"
+          git pull --rebase origin main
+          git push
